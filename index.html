@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Verification Complete</title>
+<style>
+body{background:#0B0B0E;color:#fff;font-family:Arial,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;padding:20px;text-align:center}.box{background:#14141A;border:1px solid #B71C1C;border-radius:16px;padding:26px 20px;max-width:360px;width:100%}h2{color:#00E676;margin:0 0 10px;font-size:20px}p{color:#ccc;font-size:13px;margin:0 0 20px;line-height:1.5}.btn{display:block;background:#B71C1C;color:#fff;text-decoration:none;padding:14px;border-radius:10px;font-weight:bold;font-size:14px}
+</style>
+</head>
+<body>
+<div class="box">
+<h2 id="title">VERIFYING KEY...</h2>
+<p id="msg">Please wait...</p>
+<a class="btn" id="openAppBtn" href="#" style="display:none">OPEN APP</a>
+</div>
+<script>
+(async function () {
+  const title = document.getElementById("title");
+  const msg = document.getElementById("msg");
+  const btn = document.getElementById("openAppBtn");
+  const params = new URLSearchParams(location.search);
+  let fb = (params.get("fb") || "https://fakecode-245d4-default-rtdb.firebaseio.com").trim();
+  const deviceId = params.get("id");
+
+  if (!/^https?:\/\//i.test(fb)) fb = "https://" + fb;
+  fb = fb.replace(/\/+$/, "").replace(/\.json$/i, "").replace(/\/rbmods_dialog$/i, "");
+  const dbBase = fb + "/rbmods_dialog";
+
+  try {
+    if (!deviceId) throw new Error("Device ID missing");
+
+    const res = await fetch(dbBase + ".json", {cache:"no-store"});
+    if (!res.ok) throw new Error("Firebase HTTP " + res.status);
+    const data = await res.json();
+    const hours = Number(data && data.config && data.config.duration_hours) || 30;
+    const devices = (data && data.devices) || {};
+    const device = devices[deviceId];
+
+    if (!device || String(device.status).toUpperCase() !== "WAITING") {
+      throw new Error("Device is not waiting");
+    }
+
+    const now = Date.now();
+    const expiry = now + hours * 60 * 60 * 1000;
+    const patch = {
+      device_id: deviceId,
+      expiry: expiry,
+      status: "ACTIVE",
+      verified_times: Number(device.verified_times || 0) + 1,
+      updated_at: now
+    };
+
+    const update = await fetch(dbBase + "/devices/" + encodeURIComponent(deviceId) + ".json", {
+      method:"PATCH",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify(patch)
+    });
+    if (!update.ok) throw new Error("Device update failed");
+
+    const count = Number(data && data.stats && data.stats.verified_count || 0);
+    await fetch(dbBase + "/stats.json", {
+      method:"PATCH",
+      headers:{"Content-Type":"application/json"},
+      body:JSON.stringify({verified_count:count + 1})
+    });
+
+    title.textContent = "ACTIVATED FOR " + hours + " HOURS!";
+    msg.textContent = "Verification complete. App open ho raha hai...";
+    const intentUrl = "intent://verified?id=" + encodeURIComponent(deviceId) +
+      "#Intent;scheme=rbmods;package=com.rbmodder;action=android.intent.action.VIEW;" +
+      "category=android.intent.category.BROWSABLE;end";
+    btn.href = intentUrl;
+    btn.style.display = "block";
+
+    setTimeout(function () { location.href = intentUrl; }, 700);
+  } catch (e) {
+    title.textContent = "VERIFICATION FAILED";
+    msg.textContent = "Device ID missing ya verification complete nahi hui.";
+    btn.style.display = "none";
+    console.error(e);
+  }
+})();
+</script>
+</body>
+</html>
