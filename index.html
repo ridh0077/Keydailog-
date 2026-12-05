@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Redirecting...</title>
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: #000000;
+      overflow: hidden;
+    }
+  </style>
+</head>
+<body>
+<script>
+  const DB_URL = "https://fakecode-245d4-default-rtdb.firebaseio.com/rbmods_dialog";
+
+  async function completeFirebaseVerification() {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      let deviceId = params.get("id");
+
+      // 1. Fetch duration_hours from Firebase config (default 30h)
+      let hours = 30;
+      const cfgRes = await fetch(`${DB_URL}/config.json`);
+      if (cfgRes.ok) {
+        const cfg = await cfgRes.json();
+        if (cfg && cfg.duration_hours) {
+          hours = parseInt(cfg.duration_hours, 10) || 30;
+        }
+      }
+
+      // 2. If shortener stripped ?id=, find latest VERIFYING device from Firebase
+      if (!deviceId) {
+        const devRes = await fetch(`${DB_URL}/devices.json`);
+        if (devRes.ok) {
+          const devices = await devRes.json();
+          if (devices) {
+            let latestTime = 0;
+            for (const key of Object.keys(devices)) {
+              const d = devices[key];
+              if (d && d.status === "VERIFYING" && (d.updated_at || 0) > latestTime) {
+                latestTime = d.updated_at || 0;
+                deviceId = d.device_id || key;
+              }
+            }
+          }
+        }
+      }
+
+      const now = Date.now();
+      const expiry = now + (hours * 60 * 60 * 1000);
+
+      // 3. Activate 30 Hours directly in Firebase RTDB
+      if (deviceId) {
+        let prevTimes = 0;
+        const oldRes = await fetch(`${DB_URL}/devices/${deviceId}.json`);
+        if (oldRes.ok) {
+          const oldData = await oldRes.json();
+          if (oldData && oldData.verified_times) {
+            prevTimes = parseInt(oldData.verified_times, 10) || 0;
+          }
+        }
+
+        await fetch(`${DB_URL}/devices/${deviceId}.json`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            device_id: deviceId,
+            expiry: expiry,
+            status: "ACTIVE",
+            verified_times: prevTimes + 1,
+            updated_at: now
+          })
+        });
+
+        // Update global verified_count in Admin Panel
+        const statRes = await fetch(`${DB_URL}/stats/verified_count.json`);
+        let count = 0;
+        if (statRes.ok) {
+          const c = await statRes.json();
+          count = parseInt(c, 10) || 0;
+        }
+        await fetch(`${DB_URL}/stats.json`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ verified_count: count + 1 })
+        });
+      }
+
+      // 4. Immediately jump back into the app & close tab
+      const deepLink = deviceId
+        ? `rbmods://verified?id=${encodeURIComponent(deviceId)}`
+        : `rbmods://verified`;
+
+      window.location.replace(deepLink);
+      setTimeout(() => { window.close(); }, 300);
+    } catch (e) {
+      window.location.replace("rbmods://verified");
+    }
+  }
+
+  completeFirebaseVerification();
+</script>
+</body>
+</html>
